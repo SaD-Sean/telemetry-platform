@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>检测管理 · 遥测实验控制台</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/algorithms.css"><script defer src="/static/algorithms.js"></script>
+</head>
+<body>
+<main class="shell">
+<header class="top"><div><p class="eyebrow">航天器遥测工作台</p><h1>检测管理</h1></div>
+<a class="project-open" href="/">返回实验控制台</a></header>
+<a href="#devices" id="back" hidden>← 返回检测设备</a>
+<section class="card">
+<div class="card-head"><div><h2 id="title">检测设备</h2><p id="hint"></p></div><button id="add" class="primary" disabled>登记设备</button></div>
+<p role="status" id="status" class="notice"></p>
+<div id="list" class="scroll"></div>
+</section>
+</main>
+<dialog id="editor" class="card">
+<form id="form" class="stack">
+<header class="card-head"><h2 id="heading"></h2><button type="button" id="close" aria-label="关闭">关闭</button></header>
+<div id="body" class="stack"></div>
+<p id="error" role="alert" class="notice error"></p>
+<footer class="actions"><button class="primary" id="save">保存</button></footer>
+</form>
+</dialog>
+</body></html>

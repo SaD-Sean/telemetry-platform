@@ -1,0 +1,68 @@
+.scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+  font-size: 0.9rem;
+}
+td,
+th {
+  padding: 0.8rem;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+th {
+  color: var(--muted);
+  background: var(--panel);
+  font-weight: 600;
+}
+tr:last-child td {
+  border-bottom: none;
+}
+td button + button {
+  margin-left: 0.4rem;
+}
+.card-head,
+.actions,
+.top {
+  flex-wrap: wrap;
+}
+input[type="search"] {
+  font: inherit;
+  padding: 0.45rem 0.6rem;
+  min-height: 36px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+dialog {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+dialog label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+dialog .actions {
+  justify-content: flex-end;
+}
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.75rem 1rem;
+  font-size: 0.9rem;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

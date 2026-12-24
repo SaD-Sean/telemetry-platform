@@ -1,0 +1,7 @@
+{
+  "channels": {
+    "gyroscope.x": {"algorithm": "delta-demo", "threshold": 0.002},
+    "gyroscope.y": {"algorithm": "absolute-demo", "threshold": 0.01},
+    "gyroscope.z": {"algorithm": "delta-demo", "threshold": 0.002}
+  }
+}

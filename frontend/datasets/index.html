@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>数据集管理 · 遥测实验控制台</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/datasets/style.css" />
+    <script type="module" src="/static/datasets/index.js"></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="top">
+        <div>
+          <p class="eyebrow">航天器遥测工作台</p>
+          <h1>数据集管理</h1>
+        </div>
+        <a href="/" class="project-open">返回实验控制台</a>
+      </header>
+      <section class="card stack">
+        <div class="card-head">
+          <h2>数据集版本</h2>
+          <div class="actions">
+            <input type="search" id="query" aria-label="搜索名称或版本" placeholder="搜索名称或版本" />
+            <button id="add" class="primary">导入数据集</button>
+          </div>
+        </div>
+        <p role="status" id="status"></p>
+        <div class="scroll" id="list"></div>
+      </section>
+    </main>
+    <dialog class="card evaluation-cleanup" id="details"></dialog>
+    <dialog class="card evaluation-cleanup" id="upload">
+      <form class="stack">
+        <h2>导入数据集</h2>
+        <label
+          >导入方式<select id="method">
+            <option value="zip">上传 ZIP 压缩包</option>
+            <option value="server">服务器已有目录</option>
+          </select></label
+        >
+        <label id="file-row">选择文件<input type="file" id="file" accept=".zip" required /></label>
+        <label id="dir-row" hidden>暂存目录<select id="dir" required disabled></select></label>
+        <p id="help">
+          压缩包应包含 metadata.json、channels.json、channels/，有标注时请同时提供 labels.parquet 和
+          anomaly_types.json。
+        </p>
+        <p id="message" class="notice" role="status"></p>
+        <div class="actions">
+          <button id="cancel" type="button">取消</button><button class="primary" id="import">校验并导入</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

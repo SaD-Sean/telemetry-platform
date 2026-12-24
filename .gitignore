@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Runtime output
+recordings/
+/runs/
+/evaluator/submission_data/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+.env
+.env.*
+*.pem
+*.key
+
+# Private deployment material and local data
+/deploy/
+/platform-deploy/
+/dataset/
+/datasets/
+/dataset-inbox/
+/backups/
+/logs/
+/evaluator/ESA_Benchmark_Report.md
+*.log
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.parquet
+*.p12
+*.pfx
+id_rsa
+id_ed25519
