@@ -1,7 +1,14 @@
 import { api, categories, esc, fields, label, size, table, time } from "../datasets/common.js";
-import { plot, colors } from "./chart.js";
+import { workbench } from "./workbench.js";
 
-const title = { task: "实验任务", channels: "通道信息", wave: "波形浏览", events: "事件标注" };
+const title = {
+  browse: "浏览数据",
+  task: "新建检测",
+  results: "检测结果",
+  inspect: "问题排查",
+  channels: "通道详情",
+  events: "标注详情",
+};
 const phases = {
   running: "运行中",
   completed: "已完成",
@@ -83,29 +90,21 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
   const version = (r) => (r.config_version ? r.detector + " · " + r.config_version : r.detector);
   const payload = () => (selectedConfig ? { ...range(), config_id: selectedConfig } : range());
   const tabs = root.querySelector("nav");
-  const orderedEvents = events
-    .flatMap((e, idx) => e.spans.map((s, i) => ({ ...s, key: idx + "." + i })))
-    .sort((a, b) => Number(BigInt(a.start_time) - BigInt(b.start_time)));
-  let focus = null;
-  function adjacent(direction) {
-    const spans = orderedEvents.filter((s) => !s.channel_id || selected.includes(s.channel_id));
-    if (!spans.length) throw Error("所选通道没有标注");
-    const pivot = focus ?? (lo + hi) / 2n;
-    const next =
-      direction > 0
-        ? spans.find((s) => BigInt(s.start_time) > pivot) || spans[0]
-        : spans.findLast((s) => BigInt(s.start_time) < pivot) || spans.at(-1);
-    const current = selected,
-      result = chosen;
-    locate(next.key, "wave", true);
-    selected = current;
-    chosen = result;
-    show("wave");
+  const reviewCache = new Map();
+  function updateNav() {
+    const ready = runs.some((r) => r.state === "completed");
+    tabs.innerHTML = Object.entries(title)
+      .map(([k, v], i) => btn("tab", (i < 4 ? i + 1 + "　" : "") + v, k))
+      .join("");
+    for (const el of tabs.children) {
+      el.toggleAttribute("aria-current", el.dataset.value === tab);
+      if (!ready && ["results", "inspect"].includes(el.dataset.value)) {
+        el.disabled = true;
+        el.title = "完成检测后可用";
+      }
+    }
   }
-  tabs.innerHTML = Object.entries(title)
-    .map(([k, v]) => btn("tab", v, k))
-    .join("");
-  let tab = "task",
+  let tab = "browse",
     selected = config.system
       ? channels
           .filter(
@@ -122,17 +121,16 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
     category = "",
     fault = "";
   let timer,
-    delay,
-    draw,
-    plots = [],
-    generation = 0;
+    controller,
+    showDetail,
+    generation = 0,
+    pendingResult = "";
   const stop = () => {
     generation++;
     clearTimeout(timer);
-    clearTimeout(delay);
-    draw?.abort();
-    plots.forEach((f) => f());
-    plots = [];
+    controller?.abort();
+    controller = null;
+    showDetail = null;
   };
   signal.addEventListener("abort", stop, { once: true });
   const range = () => ({ channels: selected, start_ns: String(lo), end_ns: String(hi + 1n) });
@@ -148,7 +146,7 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
     btn("all", "全选通道") +
     btn("none", "清空选择") +
     btn("full", "全部时间") +
-    '</div></div><div class="choices">' +
+    '</div></div><div class="actions"><input id="channelSearch" type="search" placeholder="搜索检测通道或子系统"><span id="picked"></span></div><div class="choices">' +
     ids
       .map(
         (id, i) =>
@@ -327,7 +325,8 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
       ]),
     );
 
-    if (active) timer = setTimeout(refresh, 800);
+    updateNav();
+    if (active) timer = setTimeout(refresh, 1000);
   }
   async function refresh() {
     if (tab !== "task") return;
@@ -350,6 +349,12 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
           status();
         } else init = next;
         runs = res.runs;
+        const finished = runs.find((r) => r.id === pendingResult && r.state === "completed");
+        if (finished) {
+          pendingResult = "";
+          openRun(finished.id);
+          return;
+        }
         history();
       }
     } catch (e) {
@@ -491,7 +496,7 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
       }),
     );
   }
-  function locate(key, target, defer = false) {
+  function locate(key, target) {
     const [idx, i] = key.split(".");
     const spans = i === undefined ? events[idx].spans : [events[idx].spans[i]];
     const names = new Set(spans.map((s) => s.channel_id));
@@ -505,123 +510,88 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
     const pad = (b - a) / 4n + 900000000000n;
     lo = a - pad < min ? min : a - pad;
     hi = b + pad > max ? max : b + pad;
-    focus = a;
-    if (!defer) {
-      chosen = "";
-      show(target);
-    }
+
+    chosen = "";
+    show(target);
   }
-  function wavePage() {
-    return (
-      controls() +
-      '<section class="card stack"><div class="card-head"><div class="actions"><select aria-label="历史轮次" id="replay">' +
-      options(
-        [
-          ["", "仅原始波形"],
-          ...runs.filter((r) => r.state === "completed").map((r) => [r.id, runName(r) + " · " + version(r)]),
-        ],
-        chosen,
-      ) +
-      "</select>" +
-      btn("query", "查询", "", "primary") +
-      btn("prev", "上一标注") +
-      btn("next", "下一标注") +
-      btn("zoom", "放大", "0.5") +
-      btn("zoom", "缩小", "2") +
-      "</div>" +
-      btn("use", "用于实验", "", "subtle") +
-      '</div><div class="legend">' +
-      Object.entries(colors)
-        .map(([k, v]) => '<span style="--color:' + v + '">' + categories[k] + "</span>")
-        .join("") +
-      '</div><p>滚轮缩放，拖动平移。长序列按采样顺序保留各段首尾与极值，悬停查看附近显示点。</p></section><div class="stack" id="plots"></div>'
-    );
-  }
-  function zoom(factor, ratio, pan = 0) {
-    focus = null;
-    const length = Number(hi - lo),
-      span = BigInt(Math.round(Math.min(Number(max - min), Math.max(1, length * ratio))));
-    let start = lo + BigInt(Math.round((length - Number(span)) * factor + length * pan));
-    if (start + span > max) start = max - span;
-    lo = start < min ? min : start;
-    hi = lo + span > max ? max : lo + span;
-    $("from").value = time(lo);
-    $("to").value = time(hi);
-    clearTimeout(delay);
-    delay = setTimeout(query, 200);
-  }
-  async function query() {
-    draw?.abort();
-    draw = new AbortController();
-    const abort = draw.signal;
-    plots.forEach((f) => f());
-    plots = [];
-    $("plots").replaceChildren();
-    if (!selected.length) {
-      $("plots").textContent = "请选择通道";
-      return;
-    }
-    const r = range();
-    for (const id of selected) {
-      if (abort.aborted) return;
-      const card = document.createElement("section");
-      card.className = "card stack";
-      card.textContent = id + " · 正在读取波形…";
-      $("plots").append(card);
-      const run = runs.find((x) => x.id === chosen);
-      const result = run?.channels.includes(id);
-      try {
-        const raw = await request(
-          "/wave" + (result ? "?run_id=" + chosen : ""),
-          { ...r, channels: [id] },
-          abort,
-        );
-        if (abort.aborted) return;
-        const channel = channels.find((c) => c.channel_id === id);
-        const spans = events.flatMap((e) =>
-          e.spans
-            .filter(
-              (s) =>
-                (!s.channel_id || s.channel_id === id) &&
-                BigInt(s.start_time) <= hi &&
-                BigInt(s.end_time) >= lo,
-            )
-            .map((s) => ({ ...s, category: e.category })),
-        );
-        card.innerHTML =
-          '<div class="card-head"><h2>' +
-          esc(id) +
-          " · " +
-          esc(channel.unit || "遥测值") +
-          "</h2><p>" +
-          numeric(raw.rows) +
-          (raw.reduced ? " 点 · 极值预览" : " 点 · 原始采样") +
-          "</p></div><canvas></canvas><p>UTC</p>" +
-          (result
-            ? "<h2>异常评分 · 阈值 " +
-              Number(raw.threshold.toPrecision(5)) +
-              (run.starts?.[id] ? " · 检测起点 " + time(run.starts[id]) + " UTC" : "") +
-              "</h2><canvas></canvas><p>绿色标记为显示点中的告警</p>"
-            : run
-              ? "<p>该轮未检测此通道</p>"
-              : "");
-        const [wave, score] = card.querySelectorAll("canvas");
-        plots.push(plot(wave, raw, spans, channel, r, zoom));
-        if (result) plots.push(plot(score, raw.scores, spans, channel, r, zoom, raw.threshold));
-      } catch (e) {
-        if (!abort.aborted) card.textContent = e.message;
-      }
-    }
+  function openRun(id, inspect = false) {
+    const r = runs.find((r) => r.id === id && r.state === "completed");
+    chosen = r?.id || "";
+    show(r ? (inspect ? "inspect" : "results") : "browse");
   }
   function show(key) {
     stop();
-    tab = key;
+    $("view").oninput = null;
     $("error").textContent = "";
-    for (const b of tabs.children) b.toggleAttribute("aria-current", b.dataset.value === tab);
-    $("view").innerHTML = { task, channels: channelPage, events: eventPage, wave: wavePage }[tab]();
+    const run = ["results", "inspect"].includes(key)
+      ? runs.find((r) => r.id === chosen && r.state === "completed") ||
+        runs.find((r) => r.state === "completed")
+      : null;
+    tab = key === "wave" ? "browse" : key;
+    updateNav();
+    if (["results", "inspect", "browse"].includes(tab)) {
+      if (run) chosen = run.id;
+      controller = new AbortController();
+      const range = run
+        ? [BigInt(run.start_ns), BigInt(run.end_ns) - 1n]
+        : key === "wave"
+          ? [lo, hi]
+          : [min, max];
+      const versions = [
+        ["", "原始数据"],
+        ...runs.filter((r) => r.state === "completed").map((r) => [r.id, runName(r) + " · " + version(r)]),
+      ];
+      $("view").innerHTML = '<div class="bench"></div>';
+      const current = controller;
+      workbench($("view").firstElementChild, {
+        data,
+        run,
+        range,
+        request,
+        history: versions,
+        signal: controller.signal,
+        parse,
+        reviewCache,
+        onDetail: (visible) => {
+          const next = visible ? "inspect" : "results";
+          if (tab !== next) {
+            tab = next;
+            updateNav();
+          }
+        },
+        analyze: tab === "inspect",
+        pins: key === "wave" ? selected.slice() : [],
+        openRun,
+        openTask: (names, bounds) => {
+          selected = names.slice();
+          [lo, hi] = bounds;
+          if (run?.config_id && config.versions.some((v) => v.id === run.config_id))
+            selectedConfig = run.config_id;
+          show("task");
+        },
+      })
+        .then((fn) => {
+          if (!current.signal.aborted) showDetail = fn;
+        })
+        .catch(fail);
+      return;
+    }
+    $("view").innerHTML = { task, channels: channelPage, events: eventPage }[tab]();
     if (tab === "task") {
       versions();
       status();
+      $("picked").textContent = "已选 " + selected.length + " / " + ids.length;
+      $("channelSearch").oninput = () => {
+        const q = $("channelSearch").value.trim().toLowerCase();
+        root
+          .querySelectorAll(".choices label")
+          .forEach(
+            (el, i) =>
+              (el.hidden = ![ids[i], channels[i].name, channels[i].subsystem].some((v) =>
+                v?.toLowerCase().includes(q),
+              )),
+          );
+      };
       if ($("version"))
         $("version").onchange = () => {
           selectedConfig = $("version").value;
@@ -650,17 +620,11 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
         };
       eventList();
     }
-    if (tab === "wave") {
-      $("replay").onchange = () => {
-        chosen = $("replay").value;
-        query();
-      };
-      query();
-    }
     if ($("from")) {
       $("view").oninput = (e) => {
         if (e.target.type === "checkbox")
           selected = [...root.querySelectorAll(".choices input:checked")].map((el) => el.value);
+        if ($("picked")) $("picked").textContent = "已选 " + selected.length + " / " + ids.length;
         if ($("estimate")) $("estimate").textContent = "";
         buttons();
       };
@@ -673,7 +637,11 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
     $("error").textContent = "";
     try {
       if (action === "tab") {
-        if ($("from") && ["task", "wave"].includes(value)) readTime();
+        if ($("from") && value === "task") readTime();
+        if (showDetail && ["results", "inspect"].includes(value) && ["results", "inspect"].includes(tab)) {
+          showDetail(value === "inspect");
+          return;
+        }
         show(value);
         return;
       }
@@ -694,7 +662,6 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
         return;
       }
       if (action === "full") {
-        focus = null;
         lo = min;
         hi = max;
         show(tab);
@@ -741,12 +708,7 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
         return;
       }
       if (action === "review") {
-        const r = runs.find((r) => r.id === value);
-        chosen = value;
-        selected = r.channels.slice();
-        lo = BigInt(r.start_ns);
-        hi = BigInt(r.end_ns) - 1n;
-        show("wave");
+        openRun(value);
         return;
       }
       if (action === "cancel") {
@@ -759,13 +721,6 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
         chosen = "";
         show("wave");
       }
-      if (action === "use") show("task");
-      if (action === "query") {
-        focus = null;
-        query();
-      }
-      if (action === "next" || action === "prev") adjacent(action === "next" ? 1 : -1);
-      if (action === "zoom") zoom(0.5, Number(value));
       if (action === "estimate") {
         const node = $("estimate"),
           body = payload();
@@ -790,7 +745,8 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
         pending = true;
         buttons();
         try {
-          await request(action === "initialize" ? "/initialize" : "/runs", body);
+          const submitted = await request(action === "initialize" ? "/initialize" : "/runs", body);
+          if (action === "start") pendingResult = submitted.id;
           if (!signal.aborted) await refresh();
         } finally {
           pending = false;
@@ -801,7 +757,8 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
       fail(err);
     }
   };
-  show(tab);
+  if (busy()) show("task");
+  else openRun(runs.find((r) => r.state === "completed")?.id);
 }
 export async function unmount({ domElement }) {
   domElement.onclick = null;

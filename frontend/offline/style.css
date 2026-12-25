@@ -63,28 +63,6 @@ input[type="checkbox"] {
   width: 100%;
   font-variant-numeric: tabular-nums;
 }
-canvas {
-  display: block;
-  width: 100%;
-  height: 215px;
-  cursor: crosshair;
-}
-.legend {
-  display: flex;
-  gap: 1rem;
-  flex-wrap: wrap;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-.legend span:before {
-  content: "";
-  display: inline-block;
-  width: 0.68rem;
-  height: 0.68rem;
-  margin-right: 0.35rem;
-  border-radius: 2px;
-  background: var(--color);
-}
 progress {
   width: 100%;
   accent-color: var(--primary);
@@ -97,5 +75,454 @@ details summary {
 @media (max-width: 760px) {
   .fields {
     grid-template-columns: 1fr;
+  }
+}
+
+.tabs button:nth-child(5) {
+  margin-inline-start: auto;
+}
+.tabs button:nth-child(n + 5) {
+  font-size: 0.84rem;
+}
+.bench {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+  --primary: #3759c9;
+  --primary-soft: #edf2ff;
+  --ink: #172e4a;
+  color: var(--ink);
+  font-size: 13px;
+}
+.bench .row,
+.bench .tools,
+.bench .times,
+.bench .key,
+.bench label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.bench .row,
+.bench label {
+  justify-content: space-between;
+}
+.bench .card {
+  padding: 13px 16px;
+}
+.bench button,
+.bench select,
+.bench input[type="search"] {
+  font-size: 12px;
+  min-height: 30px;
+  border-radius: 7px;
+  padding: 5px 9px;
+  width: auto;
+  background: white;
+  max-width: 100%;
+}
+.bench button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.bench button.primary {
+  background: var(--primary);
+}
+.bench button.link {
+  border: 0;
+  color: var(--primary);
+  padding-inline: 3px;
+  background: none;
+}
+.bench button.active,
+.bench button.period {
+  background: var(--primary-soft);
+  border-color: #c1d1fc;
+  color: #244ab5;
+}
+.bench strong {
+  font-size: 16px;
+}
+.bench small {
+  color: #657893;
+  font-size: 12px;
+}
+.bench .times {
+  gap: 4px;
+}
+.bench .times button {
+  padding: 3px 7px;
+  font-variant-numeric: tabular-nums;
+}
+.bench h2 {
+  font-size: 15px;
+  margin-inline-end: 5px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 11px;
+}
+.stat {
+  background: #fff;
+  border: 1px solid #dce4f0;
+  border-radius: 14px;
+  padding: 14px 17px;
+  container-type: inline-size;
+  overflow: hidden;
+}
+.stat:first-child {
+  border-color: #a9bfff;
+}
+.stat > span,
+.stat > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stat > span {
+  color: #536986;
+  font-weight: 620;
+}
+.stat > span svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.stat > div {
+  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+}
+.stat strong {
+  font-size: clamp(17px, 14cqi, 30px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.stat:first-child strong {
+  color: var(--primary);
+}
+.stat .mini {
+  width: 41%;
+  height: 29px;
+  fill: var(--tone);
+  opacity: 0.6;
+  margin-left: auto;
+}
+.dataset-summary .stats {
+  margin-top: 8px;
+}
+.dataset-summary summary {
+  font-size: 12px;
+  color: #58728e;
+}
+.bench .filterrow {
+  padding-block: 8px;
+}
+.bench .caption {
+  font-size: 11px;
+  background: #eef2f8;
+  color: #647896;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+.bench .key {
+  --tone: #3164df;
+  display: inline-flex;
+  white-space: nowrap;
+  font-size: 12px;
+  gap: 5px;
+}
+.bench .key i {
+  background: var(--tone);
+  width: 10px;
+  height: 9px;
+  border-radius: 2px;
+}
+.bench .key.dim i {
+  background: color-mix(in srgb, var(--tone) 18%, white);
+  border: 1px dashed var(--tone);
+}
+.bench .key.dim {
+  color: #7e90a8;
+}
+.bench .display {
+  position: relative;
+  margin-left: auto;
+}
+.bench .display summary {
+  font-size: 12px;
+  list-style: none;
+  color: #475f83;
+  border: 1px solid #d9e3f1;
+  border-radius: 7px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.bench .pref {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: min(264px, 80vw);
+  padding: 12px;
+  z-index: 20;
+  border: 1px solid #dee6f2;
+  background: white;
+  border-radius: 11px;
+  box-shadow: 0 6px 20px #12244320;
+  display: grid;
+  gap: 6px;
+}
+.bench .pref input {
+  width: 17px;
+  height: 17px;
+}
+.bench .pref label {
+  display: flex;
+  justify-content: space-between;
+}
+.mirror,
+.trace {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 14px;
+}
+.axis {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 11px;
+  color: #617896;
+  justify-content: space-between;
+}
+.axis small {
+  writing-mode: vertical-rl;
+  line-height: 1.15;
+  align-self: center;
+}
+.bench .plot {
+  position: relative;
+  min-width: 0;
+  isolation: isolate;
+  overflow: hidden;
+}
+.bench canvas {
+  display: block;
+  width: 100%;
+  height: 102px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.bench .fullplot canvas {
+  cursor: crosshair;
+}
+.bench canvas:active {
+  cursor: grabbing;
+}
+.window,
+.hair {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  border-inline: 1px solid #3e6bf4;
+  background: #507bff0d;
+  min-width: 2px;
+}
+.window:before,
+.window:after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 12px);
+  height: 24px;
+  width: 7px;
+  border-radius: 4px;
+  background: #4269de;
+}
+.window:before {
+  left: -4px;
+}
+.window:after {
+  right: -4px;
+}
+.hair {
+  border: 0;
+  background: #516a9ba8;
+  min-width: 1px;
+}
+.bench output {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  max-width: 96%;
+  font-size: 11px;
+  background: #fffffff5;
+  border: 1px solid #dde7f3;
+  padding: 2px 6px;
+  border-radius: 5px;
+  pointer-events: none;
+  color: #264460;
+}
+.bench .panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.panes.open {
+  grid-template-columns: minmax(0, 1fr) 282px;
+}
+.bench .analysis {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  position: sticky;
+  top: 12px;
+}
+.analysis dl {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.bench .linebar {
+  margin-top: 7px;
+}
+.bench .curve {
+  font-size: 12px;
+  background: none;
+  border: none;
+  padding-inline: 2px;
+  color: #455f83;
+}
+.curve i {
+  width: 16px;
+  border-top: 3px solid;
+}
+.curve.threshold i {
+  border-top: 2px dashed;
+}
+.curve.off {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+.bench .trace {
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: center;
+  padding: 7px 12px;
+  margin: 6px -12px 0;
+  border-top: 1px solid #e7edf5;
+}
+.trace small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.trace button {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.bench .selected {
+  background: #f5f8ff;
+  box-shadow: inset 3px 0 #416ce1;
+}
+.bench .footnote {
+  margin-top: 7px;
+}
+.bench .empty {
+  padding: 20px;
+  text-align: center;
+}
+.bench .list {
+  margin-top: 12px;
+}
+.bench .list .scroll {
+  margin: 9px 0;
+}
+.bench td,
+.bench th {
+  padding: 8px;
+  font-size: 12px;
+}
+.bench tbody tr {
+  cursor: pointer;
+}
+.bench tbody tr:hover {
+  background: #f5f8ff;
+}
+.bench dialog {
+  width: min(540px, 92vw);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.bench dialog::backdrop {
+  background: #12233f44;
+}
+.bench form {
+  display: grid;
+  gap: 12px;
+}
+.bench form label {
+  display: grid;
+  text-align: left;
+}
+.bench form .choices label {
+  display: flex;
+}
+.bench input[type="text"] {
+  width: 100%;
+}
+@container (max-width:1020px) {
+  .panes.open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panes.open > div {
+    display: contents;
+  }
+  .bench .wavebox {
+    order: 1;
+  }
+  .bench .analysis {
+    order: 2;
+    position: static;
+  }
+  .bench .list {
+    order: 3;
+    margin-top: 0;
+  }
+  .stat {
+    padding: 12px 10px;
+  }
+  .stat strong {
+    font-size: clamp(14px, 14cqi, 24px);
+  }
+}
+@container (max-width:780px) {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat:last-child {
+    grid-column: 1/-1;
+  }
+  .bench .trace {
+    grid-template-columns: 88px minmax(0, 1fr);
+    padding: 6px;
+  }
+  .bench .times button {
+    font-size: 11px;
+  }
+  .bench .card {
+    padding: 10px;
+  }
+  .bench .trace {
+    margin-inline: -6px;
   }
 }

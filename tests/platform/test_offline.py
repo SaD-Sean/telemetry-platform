@@ -134,6 +134,10 @@ def test_fixed_binding_and_batch(tmp_path, monkeypatch):
         async with app.router.lifespan_context(app):
             assert (await request(app, path))[1]["dataset"]["id"] == key
             wave = (await request(app, base + "/wave?run_id=" + job["id"], "POST", window))[1]
+            status, result = await request(app, base + "/runs/" + job["id"] + "/review")
+            assert status == 200 and result["channels"]["x"]["scored"] == 9
+            assert result["channels"]["x"]["events"][0]["covered"] == 2
+            assert (await request(app, base + "/runs/unknown/review"))[0] == 404
             assert wave["points"][-1][1] is None
             assert wave["scores"]["points"][20] == [str(BASE + 20), 7, True]
             assert (await request(app, path, "DELETE"))[0] == 204
