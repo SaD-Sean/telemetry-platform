@@ -33,3 +33,48 @@ def test_legacy_asset_urls():
         assert (await files.get_response("evaluator/index.js", scope)).status_code == 200
 
     asyncio.run(check())
+
+
+def test_offline_module_version_tracks_dependencies(tmp_path, monkeypatch):
+    from shutil import copytree
+    from backend.api import frontend
+
+    static = tmp_path / "frontend"
+    copytree(frontend.STATIC, static)
+    monkeypatch.setattr(frontend, "STATIC", static)
+    original, assets = frontend.offline_assets()
+    assert original == frontend.OFFLINE_BUILD
+    for name in ("offline/chart.js", "datasets/common.js", "offline/style.css", "portal.js"):
+        assert name in assets
+        path = static / frontend.ASSETS.get(name, name)
+        path.write_bytes(path.read_bytes() + b"\n")
+        changed, _ = frontend.offline_assets()
+        assert changed != original
+        original = changed
+
+
+def test_offline_assets_share_one_versioned_root():
+    from fastapi import FastAPI
+    from test_projects import request
+    from backend.api.frontend import OFFLINE_BUILD, OFFLINE_FILES, register_frontend
+
+    async def check():
+        app = FastAPI()
+        register_frontend(app, "example", offline=True)
+        prefix = f"/static/{OFFLINE_BUILD}/"
+        status, html = await request(app, "/")
+        assert status == 200 and (prefix + "dashboard.js").encode() in html
+        files = next(route.app for route in app.routes if route.name == "static")
+        scope = {"type": "http", "method": "GET", "headers": []}
+        for name in OFFLINE_FILES:
+            response = await files.get_response(f"{OFFLINE_BUILD}/{name}", scope)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-cache"
+            assert response.path == (await files.get_response(name, scope)).path
+        assert (await request(app, "/static/workbench-old/offline/chart.js"))[0] == 404
+        assert (await request(app, prefix + "shell/index.html"))[0] == 404
+        online = FastAPI()
+        register_frontend(online, "other")
+        assert b"/static/dashboard.js?v=" in (await request(online, "/"))[1]
+
+    asyncio.run(check())
