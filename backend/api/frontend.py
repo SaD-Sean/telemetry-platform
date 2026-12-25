@@ -26,11 +26,34 @@ ASSETS = {
 }
 
 
+def offline_assets():
+    # A query string on the entry point is not inherited by ES module imports.
+    # Put the entire offline dependency graph under one content-derived directory.
+    names = {"dashboard.js", "portal.js", "datasets/common.js", "datasets/style.css"}
+    names.update("offline/" + p.name for p in (STATIC / "offline").iterdir() if p.suffix in {".js", ".css"})
+    digest = sha256()
+    for name in sorted(names):
+        digest.update(name.encode())
+        digest.update(sha256((STATIC / ASSETS.get(name, name)).read_bytes()).digest())
+    return "workbench-" + digest.hexdigest()[:16], frozenset(names)
+
+
+OFFLINE_BUILD, OFFLINE_FILES = offline_assets()
+
+
 class PlatformFiles(StaticFiles):
     """Keep historical asset URLs valid for bookmarks and cached modules."""
 
     async def get_response(self, path, scope):
-        return await super().get_response(ASSETS.get(path, path), scope)
+        prefix, _, asset = path.partition("/")
+        if prefix.startswith("workbench-"):
+            if prefix != OFFLINE_BUILD or asset not in OFFLINE_FILES:
+                raise HTTPException(404)
+            path = asset
+        response = await super().get_response(ASSETS.get(path, path), scope)
+        if path in OFFLINE_FILES:
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def register_frontend(app, project_id, offline=False):
@@ -50,6 +73,7 @@ def register_frontend(app, project_id, offline=False):
             html = html.replace("<body>", f'<body data-project="{project_id}">')
         if offline:
             html = html.replace("<body ", '<body data-mode="offline" ').replace("仿真智能体","离线数据集")
+            html = html.replace('"/static/dashboard.js"', f'"/static/{OFFLINE_BUILD}/dashboard.js"')
             html = html.replace("正在加载仿真服务…","").replace("tab-simulation","tab-offline")
         assets = {"style.css": STATIC / "shell" / "style.css", "dashboard.js": STATIC / "shell" / "dashboard.js"}
         for name, path in assets.items():

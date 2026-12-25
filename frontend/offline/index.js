@@ -57,8 +57,13 @@ export async function mount({ domElement: root, projectId, signal, navigate }) {
     });
   const $ = (id) => root.querySelector("#" + id);
   root.innerHTML =
-    '<link rel="stylesheet" href="/static/datasets/style.css"><link rel="stylesheet" href="/static/offline/style.css">' +
     '<nav class="tabs"></nav><p id="error" class="notice error" role="alert"></p><div class="stack" id="view">正在读取数据集…</div>';
+  for (const path of ["../datasets/style.css", "./style.css"]) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = new URL(path, import.meta.url).href;
+    root.append(link);
+  }
   const fail = (e) => {
     if (!signal.aborted && e.name !== "AbortError") $("error").textContent = e.message;
   };

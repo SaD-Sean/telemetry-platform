@@ -37,7 +37,7 @@ export function createPortal({project, scoped, navigate, selectEvaluation}) {
     if (signal.aborted || builtins.has(name)) return;
     const [{mountRootParcel}, app] = await Promise.all([
       import("/static/vendor/single-spa-6.0.3.js"),
-      import("/static/" + name + "/index.js"),
+      name === "offline" ? import("./offline/index.js") : import("/static/" + name + "/index.js"),
     ]);
     if (signal.aborted) return;
     const root = container.attachShadow({mode: "open"});
@@ -97,7 +97,19 @@ export function createPortal({project, scoped, navigate, selectEvaluation}) {
     queue = queue.then(() => activate(name, evaluationId, signal, container)).catch(error => {
       if (signal.aborted) return;
       console.error(error);
-      outlet.textContent = "模块加载失败，请重新选择该页面。";
+      if (name !== "offline") {
+        outlet.textContent = "模块加载失败，请重新选择该页面。";
+        return;
+      }
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "重新加载工作台";
+      retry.onclick = () => window.location.reload();
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "查看错误详情";
+      details.append(summary, String(error?.message || error).slice(0, 400));
+      outlet.replaceChildren("离线模块加载失败。", retry, details);
     });
     return name;
   };
