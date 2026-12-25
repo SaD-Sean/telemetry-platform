@@ -17,6 +17,7 @@ from backend.detectors.websocket import StreamTarget
 from backend.offline import dataset
 from backend.offline.protocol import document, offline_url
 from backend.offline.remote import RemoteJob, ranges
+from backend.offline.review import review
 from backend.offline.runner import Window, estimate, series
 
 
@@ -230,6 +231,21 @@ def register(app, catalog):
         detector = catalog.detector(pid)
         init = lib.initialization(pid, detector.system_id) if detector.adapter == "system" else None
         return {"runs": lib.history(pid), "initialization": init}
+
+    review_slots = asyncio.Semaphore(2)
+
+    @app.get(prefix + "/runs/{rid}/review")
+    async def diagnostics(pid: str, rid: str):
+        async with review_slots:
+            info, _, index = await load(pid)
+            run = next((r for r in lib.history(pid) if r["id"] == rid), None)
+            if not run or run["state"] != "completed":
+                raise HTTPException(404, "本实验没有该已完成轮次")
+            folder = catalog.store_path(pid) / "offline" / run["id"]
+            try:
+                return await asyncio.to_thread(review, folder, run, index, bool(info.get("labels_complete")))
+            except OSError as exc:
+                raise HTTPException(409, "该轮次的评分文件不可用") from exc
 
     @app.post(prefix + "/runs", status_code=202)
     async def start(pid: str, window: RunWindow):

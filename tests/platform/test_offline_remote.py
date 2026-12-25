@@ -185,6 +185,8 @@ def test_remote_lifecycle(tmp_path, monkeypatch):
                 assert row["state"] == "completed" and row["config_version"] == "V2", row
                 assert row["starts"]["x"] == str(BASE + 20) and row["scored"] == 9
                 _, wave = await post("/wave?run_id=" + row["id"])
+                status, review = await request(app, base + "/runs/" + row["id"] + "/review")
+                assert status == 200 and review["channels"]["x"]["scored"] == 9
                 assert wave["scores"]["rows"] == 10
                 assert wave["scores"]["points"][-1] == [str(BASE + 29), None, None]
                 for peer.mode, state in [
