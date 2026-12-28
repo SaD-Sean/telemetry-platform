@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>遥测实验台</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/DESK_BUILD/style.css" />
+    <script type="module" src="/DESK_BUILD/main.js"></script>
+  </head>
+  <body>
+    <div id="tn-fold" lang="zh-CN" aria-label="遥测实验台顶部导航">
+      <header>
+        <button type="button" class="tn-brand cursor-interaction" aria-label="遥测实验台，返回实验控制台">
+          <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#1556eb" />
+            <path
+              d="M4.5 16.5h6.1l3.2-10 4.6 19 3.1-9h6"
+              fill="none"
+              stroke="white"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              stroke-width="2.05"
+            />
+          </svg>
+          <span>遥测实验台</span>
+        </button>
+        <i class="tn-rule"></i>
+        <nav aria-label="工作区">
+          <div class="tn-set">
+            <button
+              type="button"
+              class="tn-primary cursor-interaction"
+              aria-expanded="true"
+              aria-controls="tn-platform"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <rect x="3" y="3" width="7" height="7" rx="1.25" />
+                <rect x="14" y="3" width="7" height="7" rx="1.25" />
+                <rect x="3" y="14" width="7" height="7" rx="1.25" />
+                <rect x="14" y="14" width="7" height="7" rx="1.25" /></svg
+              >平台管理
+            </button>
+            <div class="tn-slot" id="tn-platform">
+              <div class="tn-inner">
+                <div class="tn-list"><i class="tn-bar"></i></div>
+                <button class="tn-more" type="button" aria-expanded="false">
+                  <span></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="tn-set">
+            <button
+              type="button"
+              class="tn-primary cursor-interaction"
+              aria-expanded="false"
+              aria-controls="tn-lab"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M9 3h6m-5 0v7l-6 9a1.35 1.35 0 0 0 1.2 2h13.6a1.35 1.35 0 0 0 1.2-2l-6-9V3M7.6 14h8.8"
+                /></svg
+              >实验工作台
+            </button>
+            <div class="tn-slot" id="tn-lab" inert>
+              <div class="tn-inner">
+                <div class="tn-list"><i class="tn-bar"></i></div>
+                <button class="tn-more" type="button" aria-expanded="false">
+                  <span></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </nav>
+        <div class="tn-right">
+          <button type="button" class="tn-task cursor-interaction" aria-label="任务中心" aria-expanded="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path
+                d="M8.5 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2.5M8 12h8m-8 4h5"
+              />
+              <rect x="8.5" y="2" width="7" height="5" rx="1.5" /></svg
+            ><span>任务中心</span>
+          </button>
+          <i class="tn-rule"></i>
+          <button
+            type="button"
+            class="tn-profile cursor-interaction"
+            aria-label="工作台选项"
+            aria-expanded="false"
+          >
+            <span>···</span>
+          </button>
+        </div>
+      </header>
+    </div>
+    <div id="orbit-lab" lang="zh-CN" aria-label="遥测实验台">
+      <div id="orb-screen"><main class="ol-content">正在读取实验…</main></div>
+      <div id="orb-overlay"></div>
+      <div id="orb-alert" role="status" aria-live="polite"></div>
+    </div>
+  </body>
+</html>
