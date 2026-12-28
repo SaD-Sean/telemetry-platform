@@ -118,7 +118,7 @@ class LocalJob:
 
     def __init__(self):
         self.stop = Event()
-        self.progress = dict(processed=0, alerts=0, elapsed=0)
+        self.progress = dict(processed=0, alerts=0, elapsed=0, input_bytes=0)
 
     def execute(self, folder, output, window):
         started = monotonic()
@@ -146,7 +146,7 @@ class LocalJob:
             threshold = 8 * 1.4826 * float(np.median(np.abs(np.array(valid, dtype=float) - center)))
             thresholds[name] = dict(center=center, threshold=threshold)
             count, active = 0, False
-            schema = pa.schema([("timestamp", pa.int64()), ("score", pa.float64()), ("alarm", pa.bool_())])
+            from .protocol import SCHEMA as schema
             with pq.ParquetWriter(output / (name + ".parquet"), schema, compression="zstd") as writer:
                 for b in batches(source, window):
                     if self.stop.is_set():
@@ -165,14 +165,17 @@ class LocalJob:
                     active = bool(alarms[-1])
                     writer.write_table(
                         pa.Table.from_arrays(
-                            [b.column(0), pa.array(scores, from_pandas=True), pa.array(alarms)], schema=schema
+                            [b.column(0), pa.array(scores, from_pandas=True), pa.array(alarms),
+                             pa.array(np.isfinite(scores)), b.column(1).is_null()], schema=schema
                         )
                     )
                     count += len(b)
                     self.progress.update(
+                        input_bytes=self.progress["input_bytes"]+len(b)*(9+max(1,b.column(1).type.bit_width//8)),
                         processed=self.progress["processed"] + len(b),
                         alerts=self.progress["alerts"] + starts,
                         elapsed=monotonic() - started,
                     )
             check(count > 20, f"{name} 至少需要 21 个采样点")
+        self.progress.update(init_ms=0,compute_ms=(monotonic()-started)*1000)
         return thresholds

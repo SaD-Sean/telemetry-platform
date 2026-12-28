@@ -19,7 +19,7 @@ from backend.configs.store import last_selected
 from backend.detectors.models import DetectorConfig
 from backend.detectors.registry import Registry
 from backend.evaluation.worker import Experiments
-from backend.offline.catalog import Library
+from backend.offline.catalog import Library, SCHEME
 
 
 LOGGER = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ class ProjectEdit(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     detector: DetectorConfig | None = None
     mode: Literal["online", "offline"] | None = None
+    evaluator: Literal["standard"] | None = None
     dataset_version_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
@@ -129,10 +130,12 @@ class Workspaces:
         active = project_id in self.opened and self.opened[project_id][0].state.running()
         binding = self.library.binding(project_id)
         if binding:
-            last = self.db.execute("SELECT state FROM offline_runs WHERE project=? ORDER BY created DESC LIMIT 1",
+            last = self.db.execute("SELECT state,payload FROM offline_runs WHERE project=? ORDER BY created DESC LIMIT 1",
                                    (project_id,)).fetchone()
             return dict(id=project_id, name=row["name"], detector=json.loads(row["detector"]),
-                        mode="offline", dataset=binding, active=project_id in self.library.jobs,
+                        mode="offline", latest_deployment={k:v for k,v in json.loads(last[1]).items()
+                            if k in ("device_name","algorithm_name","device","detector")} if last else None,
+                        evaluator=self.library.scheme(project_id), dataset=binding, active=project_id in self.library.jobs,
                         last_evaluation_s=None, last_phase=last[0] if last else None, deletable=True)
         latest, trial = None, None
         db_path = self.store_path(project_id) / "telemetry.sqlite3"
@@ -208,13 +211,14 @@ class Workspaces:
         if edit.dataset_version_id:
             self.library.info(edit.dataset_version_id)
         project_id = uuid4().hex
-        config = edit.detector or (SMED if self.registry.legacy.resolve("smed")[0] is not None else LOCAL)
+        config = edit.detector or (LOCAL if edit.dataset_version_id else None) or (SMED if self.registry.legacy.resolve("smed")[0] is not None else LOCAL)
         folder = self.store_path(project_id)
         (folder / "results").mkdir(parents=True)
         with self.db:
             self.db.execute("BEGIN")
             self.db.execute("INSERT INTO projects VALUES (?, ?, ?, ?)", (project_id, edit.name, config.model_dump_json(), time.time()))
             if edit.dataset_version_id:
+                self.db.execute("INSERT INTO offline_settings(project,evaluator) VALUES (?,?)",(project_id,json.dumps(SCHEME)))
                 self.db.execute("INSERT INTO offline_bindings VALUES (?,?)", (project_id, edit.dataset_version_id))
         return self.describe(self.row(project_id))
 

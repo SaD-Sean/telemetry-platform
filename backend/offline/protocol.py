@@ -42,13 +42,8 @@ def document(cfg):
     raw = cfg["content"].encode()
     check(0 < len(raw) <= 262144 and hashlib.sha256(raw).hexdigest() == cfg["sha256"], "配置大小或摘要不正确")
     doc = json.loads(raw)
-    check(
-        isinstance(doc, dict)
-        and isinstance(doc.get("channels"), dict)
-        and doc["channels"]
-        and doc.get("config_version") == cfg["version"],
-        "通道配置无效或版本号与配置内容不一致",
-    )
+    check(isinstance(doc, dict), "配置须为 JSON 对象")
+    json.dumps(doc,allow_nan=False)
     return doc
 
 
@@ -59,7 +54,7 @@ def packet(header, batch):
     rows["time"] = batch.column(0).to_numpy()
     rows["valid"] = values.is_valid().to_numpy(zero_copy_only=False)
     # Filling before conversion avoids Arrow converting nullable uint64 to double.
-    rows["value"] = values.fill_null(0).to_numpy()
+    rows["value"] = values.fill_null(False if dtype.kind == "b" else 0).to_numpy(zero_copy_only=False)
     raw = json.dumps(header, separators=(",", ":")).encode()
     return struct.pack("<I", len(raw)) + raw + rows.tobytes()
 
@@ -76,14 +71,14 @@ def result(frame, batch):
     missing = flags == 4
     check(
         np.isin(flags, [0, 1, 3, 4]).all()
-        and np.isfinite(rows["score"][valid]).all()
+        and not np.isinf(rows["score"][valid]).any()
         and np.array_equal(missing, batch.column(1).is_null().to_numpy(zero_copy_only=False)),
         "设备返回无效分数或缺失标志",
     )
     table = pa.Table.from_arrays(
         [
             batch.column(0),
-            pa.array(rows["score"], mask=~valid),
+            pa.array(rows["score"], mask=~valid | np.isnan(rows["score"])),
             pa.array(flags == 3, mask=~valid),
             pa.array(valid),
             pa.array(missing),
@@ -159,10 +154,20 @@ class Client:
             )
             return info
 
+    async def defaults(self, channels):
+        async with self:
+            await self.send("get_configuration", **self.identity, channels=channels)
+            answer = await self.expect("configuration")
+            check(all(answer.get(k)==v for k,v in self.identity.items()), "默认配置来源不匹配")
+            document(answer)
+            return answer
+
     async def validate(self, cfg):
         async with self:
-            await self.send("validate_config", **self.identity, configuration=cfg)
-            check((await self.expect("validated"))["config_sha256"] == cfg["sha256"], "设备校验摘要不符")
+            await self.send("validate_config", **self.identity, configuration={k:v for k,v in cfg.items() if k!="legacy"})
+            result = await self.expect("validated")
+            check(result["config_sha256"] == cfg["sha256"], "设备校验摘要不符")
+            return result
 
     async def block(self, name, seq, batch, received, calibrating):
         if self.stop.is_set():

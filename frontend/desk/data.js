@@ -82,44 +82,23 @@ export function channelRange(run, n) {
   return [BigInt(run.starts?.[n] ?? l), run.ends?.[n] ? BigInt(run.ends[n]) + 1n : r];
 }
 export function summary(review) {
-  const physical = new Set(),
-    hit = new Set();
-  let miss = 0,
-    partial = 0,
-    fp = 0,
-    valid = 0,
-    covered = 0,
-    scored = 0,
-    normal = 0;
-  for (const ch of Object.values(review.channels)) {
-    fp += ch.counts.false;
-    scored += ch.scored;
-    normal += ch.normal_scored || 0;
-    for (const e of ch.events) {
-      if (!e.valid) continue;
-      physical.add(e.event_id);
-      if (!e.covered) miss++;
-      else {
-        hit.add(e.event_id);
-        if (e.covered < e.valid) partial++;
-      }
-      covered += e.covered;
-      valid += e.valid;
+  const totals = { hit: 0, physical: 0, miss: 0, fp: 0, correct: 0, valid: 0, covered: 0, normal: 0 };
+  for (const c of Object.values(review.channels)) {
+    const m = c.metrics;
+    totals.hit += m.hit;
+    totals.miss += m.miss;
+    totals.physical += m.hit + m.miss;
+    totals.fp += m.false;
+    totals.correct += m.correct;
+    totals.normal += c.normal_scored;
+    for (const e of c.events) {
+      totals.valid += e.valid;
+      totals.covered += e.covered;
     }
   }
-  return {
-    hit: hit.size,
-    physical: physical.size,
-    miss,
-    partial,
-    fp,
-    valid,
-    covered,
-    scored,
-    normal,
-    coverage: valid ? ((100 * covered) / valid).toFixed(1) + "%" : "—",
-  };
+  totals.coverage = totals.valid ? ((100 * totals.covered) / totals.valid).toFixed(1) + "%" : "—";
+  return totals;
 }
-export function status(e) {
-  return !e?.valid ? null : !e.covered ? 3 : e.covered < e.valid ? 5 : 6;
+export function status(event) {
+  return event?.status === "miss" ? 3 : event?.status === "hit" ? 5 : null;
 }

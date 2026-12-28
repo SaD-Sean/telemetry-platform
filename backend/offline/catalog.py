@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from .official import assess, SCHEME
 from .protocol import Preempted
 
 
@@ -16,6 +17,7 @@ class Library:
         self.root = root / "datasets"
         self.inbox = Path(os.getenv("DATASET_INBOX", root / "dataset-inbox")).resolve()
         self.jobs = {}
+        self.assess_lock = asyncio.Lock()
         self.import_lock = asyncio.Lock()
 
     def open(self, db):
@@ -29,6 +31,15 @@ class Library:
                 id TEXT PRIMARY KEY, project TEXT, created REAL, state TEXT, payload TEXT);
             CREATE TABLE IF NOT EXISTS offline_initializations(
                 id TEXT PRIMARY KEY, project TEXT, system TEXT, created REAL, state TEXT, payload TEXT);
+            CREATE TABLE IF NOT EXISTS offline_evaluations(
+                run TEXT PRIMARY KEY, project TEXT, state TEXT, error TEXT);
+            UPDATE offline_evaluations SET state='failed', error='评估中断，可重试' WHERE state='running';
+            CREATE TABLE IF NOT EXISTS offline_settings(
+                project TEXT PRIMARY KEY, evaluator TEXT NOT NULL, recommended TEXT);
+            CREATE TABLE IF NOT EXISTS offline_versions(
+                id TEXT PRIMARY KEY, project TEXT, parent TEXT, parameters TEXT, origin TEXT);
+            CREATE TABLE IF NOT EXISTS offline_feedback(
+                id TEXT PRIMARY KEY, project TEXT, run TEXT, channel TEXT, created REAL, payload TEXT);
             UPDATE offline_initializations SET state='interrupted' WHERE state='running';
             UPDATE offline_runs SET state='interrupted' WHERE state='running';
         """)
@@ -43,7 +54,13 @@ class Library:
         row = self.db.execute("SELECT dataset FROM offline_bindings WHERE project=?", (pid,)).fetchone()
         return self.info(row[0]) if row else None
 
+    def scheme(self, pid):
+        row = self.db.execute("SELECT evaluator FROM offline_settings WHERE project=?", (pid,)).fetchone()
+        return json.loads(row[0]) if row else SCHEME
+
     def forget(self, pid):
+        for table in ("offline_settings","offline_evaluations","offline_versions","offline_feedback"):
+            self.db.execute(f"DELETE FROM {table} WHERE project=?", (pid,))
         self.db.execute("DELETE FROM offline_bindings WHERE project=?", (pid,))
         self.db.execute("DELETE FROM offline_initializations WHERE project=?", (pid,))
         self.db.execute("DELETE FROM offline_runs WHERE project=?", (pid,))
@@ -90,13 +107,13 @@ class Library:
     def history(self, pid):
         runs = []
         for row in self.db.execute(
-            "SELECT * FROM offline_runs WHERE project=? ORDER BY created DESC", (pid,)
+            "SELECT r.*,e.state AS evaluation_state,e.error AS evaluation_error FROM offline_runs r LEFT JOIN offline_evaluations e ON e.run=r.id WHERE r.project=? ORDER BY r.created DESC", (pid,)
         ):
             data = json.loads(row["payload"])
             active = self.jobs.get(pid)
             if row["state"] == "running" and active:
                 data.update(active[0].progress)
-            runs.append(dict(**data, state=row["state"]))
+            runs.append(dict(**data, state=row["state"], evaluation_state=row["evaluation_state"], evaluation_error=row["evaluation_error"]))
         return runs
 
     def initialization(self, pid, system):
@@ -119,6 +136,8 @@ class Library:
         metadata = metadata or {"detector": "startup-mad/v1"}
         run = dict(id=uuid4().hex, created=time.time(), **metadata, **window.model_dump())
         job.id = run["id"]
+        if not archive:
+            run.update(dataset_version_id=folder.name, evaluator=self.scheme(pid))
         for field in ("start_ns", "end_ns"):
             run[field] = str(run[field])
         output.mkdir(exist_ok=True)
@@ -159,11 +178,27 @@ class Library:
                     if not archive and state != "completed":
                         await asyncio.to_thread(shutil.rmtree, dest, True)
                     run.update(job.progress)
+                    run["finished"] = time.time()
+                    run["elapsed"] = run["finished"] - run["created"]
+                    run["span_ns"] = str(window.end_ns - window.start_ns)
+                    ms = run.get("compute_ms")
+                    if ms:
+                        run["samples_per_second"] = run["processed"] * 1000 / ms
+                        run["realtime_factor"] = int(run["span_ns"]) / 1000000 / ms
                     table = "offline_initializations" if archive else "offline_runs"
                     self.db.execute(
                         f"UPDATE {table} SET state=?, payload=? WHERE id=?",
                         (state, json.dumps(run), run["id"]),
                     )
+                    if not archive and state == "completed":
+                        try:
+                            index = await asyncio.to_thread(lambda: json.loads((folder / "index.json").read_text()))
+                            await assess(self,pid,dest,run,index,self.binding(pid).get("labels_complete"))
+                        except HTTPException:
+                            pass  # assess already persisted the error for retry
+                        except Exception as exc:
+                            self.db.execute("INSERT OR REPLACE INTO offline_evaluations VALUES(?,?,?,?)",
+                                            (run["id"],pid,"failed",str(exc)[:220]))
                 finally:
                     self.jobs.pop(pid, None)
 

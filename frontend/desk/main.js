@@ -68,8 +68,16 @@ const visits = () => {
 const datasetTitle = (d) => (d ? d.name + " · " + d.version : "在线仿真");
 const device = (p) => devices.find((d) => d.algorithms.some((a) => a.id === p.detector.system_id));
 const algo = (p) => device(p)?.algorithms.find((a) => a.id === p.detector.system_id);
-const dName = (p) => device(p)?.name || (p.detector.adapter === "local" ? "本地验证" : "历史设备");
-const aName = (p) => algo(p)?.name || p.detector.algorithm;
+const dName = (p) =>
+  p.dataset
+    ? p.latest_deployment?.device_name ||
+      p.latest_deployment?.device ||
+      (p.last_phase ? "本地验证" : "待选择")
+    : device(p)?.name || (p.detector.adapter === "local" ? "本地验证" : "历史设备");
+const aName = (p) =>
+  p.dataset
+    ? p.latest_deployment?.algorithm_name || p.latest_deployment?.detector || "待选择"
+    : algo(p)?.name || p.detector.algorithm;
 const phase = (p) => (p.active ? "运行中" : phases[p.last_phase] || "尚未检测");
 const go = (path = "home") => {
   close();
@@ -114,7 +122,10 @@ const navigation = bindNavigation({
   jump: go,
   tasks: taskCenter,
   moreOptions: (el) =>
-    pop(el, b("选择实验", chooseLab, "", "flask") + b("返回原版平台", () => location.assign("/"), "", "back")),
+    pop(
+      el,
+      b("选择实验", chooseLab, "", "flask") + b("返回原版平台", () => location.assign("/"), "", "back"),
+    ),
 });
 async function taskCenter() {
   const list = projects.filter((p) => p.dataset);
@@ -168,6 +179,8 @@ function editor(p = null, ds = null, online = false) {
           online ? "online" : "offline",
           (x) => {
             $("#ds-field").hidden = x === "online";
+            $("#online-target").hidden = x !== "online";
+            $("#offline-method").hidden = x === "online";
           },
         ),
       ) +
@@ -176,12 +189,13 @@ function editor(p = null, ds = null, online = false) {
     p ? "实验设置" : "新建实验",
     field("实验名称", txt("name", p?.name, "填写实验名称", 'maxlength="80"')) +
       bind +
-      detectorField(p) +
-      note("离线实验可先使用本地验证，之后在实验设置中切换设备和算法。在线实验将进入原有仿真工作台。"),
+      `<div id="online-target" ${isOnline ? "" : "hidden"}>${detectorField(p)}</div>
+       <div id="offline-method" ${isOnline ? "hidden" : ""}>${field("评估方案 · 创建后固定", sel("method", [["standard", "标准评估 v1 · 通道事件"]]))}
+       ${note("每轮新建检测时选择设备、算法和配置。")}</div>`,
     cancel() +
       pri(p ? "保存" : "创建实验", async () => {
         const name = val("name"),
-          target = val("target");
+          target = (p ? isOnline : val("mode") === "online") ? val("target") : "keep";
         if (!name) throw Error("请输入实验名称");
         const data = { name };
         if (target === "local") data.detector = { adapter: "local", algorithm: "startup-mad" };
@@ -192,6 +206,7 @@ function editor(p = null, ds = null, online = false) {
         if (!p) {
           data.mode = val("mode");
           if (data.mode === "offline") {
+            data.evaluator = "standard";
             data.dataset_version_id = val("version");
             if (!data.dataset_version_id) throw Error("请选择数据集版本");
           }
@@ -366,7 +381,8 @@ async function ingest() {
       }),
   );
 }
-const label = (d) => (d.labels_complete === undefined ? "无标注" : d.labels_complete ? "完整标注" : "部分标注");
+const label = (d) =>
+  d.labels_complete === undefined ? "无标注" : d.labels_complete ? "完整标注" : "部分标注";
 function sets() {
   return (
     heading("数据集管理", "", pri("导入数据集", ingest, "plus")) +
@@ -429,6 +445,21 @@ function register(device) {
       }),
   );
 }
+async function checkOffline(a) {
+  const c = await request("/api/detection-systems/" + a.id + "/offline-capabilities", {});
+  modal(
+    "离线能力 · " + esc(a.name),
+    items(
+      kv("离线批量", c.batch ? "支持" : "未声明完整能力") +
+        kv("默认配置", c.defaults ? "支持" : "未声明") +
+        kv("通道上限", num(c.max_channels)) +
+        kv("单批采样点上限", num(c.max_batch)) +
+        kv("数据类型", esc(c.data_types.join("、"))) +
+        kv("设备计时", c.timing ? "支持" : "未声明"),
+    ),
+    cancel("关闭"),
+  );
+}
 function registry() {
   return (
     heading(
@@ -451,11 +482,12 @@ function registry() {
             "ol-titlebar",
           ) +
             tbl(
-              ["检测算法", "标识", "版本", "操作"],
+              ["检测算法", "标识", "版本", "离线能力", "操作"],
               d.algorithms.map((a) => [
                 esc(a.name),
                 esc(a.algorithm),
                 esc(a.version),
+                d.configured ? sec("核实能力", () => checkOffline(a)) : badge("待授权"),
                 link("查看详情", () =>
                   modal(
                     "算法详情",
@@ -509,12 +541,14 @@ async function load() {
   clearTimeout(timer);
   close();
   const [area, id, rid] = location.hash.slice(1).split("/");
-  const work = ["analysis", "versions", "records"].includes(area);
+  const work = ["analysis", "versions", "records", "optimize"].includes(area);
   current = null;
   paint(() => panel("正在读取实验数据…"));
   try {
     const [ps, ds, dev, totals] = await Promise.all(
-      ["/api/projects", "/api/datasets", "/api/detection-systems", "/api/desk/summary"].map((p) => request(p)),
+      ["/api/projects", "/api/datasets", "/api/detection-systems", "/api/desk/summary"].map((p) =>
+        request(p),
+      ),
     );
     if (token !== sequence) return;
     projects = ps.projects;
@@ -538,9 +572,9 @@ async function load() {
       last = p;
       remember(p);
     }
-    const [data, history, cfg] = await Promise.all(
+    const [data, history] = await Promise.all(
       p
-        ? [request(offline(p)), request(offline(p) + "/runs"), request(configs(p))]
+        ? [request(offline(p)), request(offline(p) + "/runs")]
         : [request("/api/datasets/" + id + "/explore"), { runs: [] }, { versions: [] }],
     );
     if (token !== sequence) return;
@@ -555,23 +589,32 @@ async function load() {
         ? null
         : completed.find((r) => r.id === (rid || memory.rid)) || completed[0];
     const round = (r) => runs.length - runs.indexOf(r);
-    const op = p && operations({ p, cfg, init, runs, data, round, show, load, alive });
+    const op = p && operations({ p, devices, run, runs, data, round, show, load, alive });
+    const place = run
+      ? [run.device_name || run.device || "历史设备", run.algorithm_name || run.detector, run.config_version]
+          .filter(Boolean)
+          .join(" · ")
+      : "标准评估 v1";
     const head = (buttons = "") =>
       heading(
         p ? b(esc(p.name) + icon("down"), chooseLab, "desk-title") : esc(datasetTitle(data.dataset)),
         badge(p ? "离线实验" : "独立探索", "blue") +
           (p
-            ? meta("db", esc(datasetTitle(p.dataset))) + meta("chip", esc(dName(p) + " · " + aName(p)))
+            ? meta("db", esc(datasetTitle(p.dataset))) + meta("chip", esc(place))
             : meta("bars", data.channels.length + " 个通道")) +
           (p ? link("实验设置", () => editor(p), "settings") : ""),
         buttons,
       );
     const active = [init, ...runs].find((r) => r?.state === "running");
-    if (area === "records" || area === "versions") {
+    if (["records", "versions", "optimize"].includes(area)) {
+      const render =
+        area === "records" ? op.records : await (area === "versions" ? op.versions() : op.optimize());
+      if (!alive()) return;
       screenFor(
         () =>
-          head(sec("刷新", load, "refresh") + pri("新建检测", () => op.start(memory.view), "flask", !!active)) +
-          (area === "records" ? op.records() : op.versions()),
+          head(
+            sec("刷新", load, "refresh") + pri("新建检测", () => op.start(memory.view), "flask", !!active),
+          ) + render(),
       );
       if (active)
         timer = setTimeout(() => {
@@ -610,7 +653,21 @@ async function load() {
             : pri("新建检测", () => op.start(memory.view), "flask")),
       );
     };
-    if (run) paint(() => head() + panel("正在按原始采样点评价本轮检测…"));
+    if (run?.evaluation_state === "failed") {
+      paint(
+        () =>
+          top() +
+          panel(
+            note(esc(run.evaluation_error), "red") +
+              sec("单独重试评估", async () => {
+                await request(offline(p) + "/runs/" + run.id + "/evaluate", {});
+                load();
+              }),
+          ),
+      );
+      return;
+    }
+    if (run) paint(() => head() + panel("正在读取正式评估…"));
     const review = run ? await request(offline(p) + "/runs/" + run.id + "/review") : null;
     if (!alive()) return;
     memory.raw = !run;

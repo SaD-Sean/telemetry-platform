@@ -67,22 +67,30 @@ function summaryBox(run, review, round, locate) {
   const t = summary(review),
     truncated = Object.values(review.channels).some((c) => c.truncated);
   const cells = [
-    ["物理事件命中", t.physical ? t.hit + " / " + t.physical : "—", "green", "hit"],
+    ["通道事件命中", t.physical ? t.hit + " / " + t.physical : "—", "green", "hit"],
     ["通道漏报", t.valid ? t.miss : "—", "purple", "alert"],
     ["独立误报", t.normal ? num(t.fp) : "—", "blue", "bell"],
-    ["覆盖不足", t.valid ? t.partial : "—", "teal", "pie"],
+    ["正确告警", t.valid || t.normal ? num(t.correct) : "—", "green", "check"],
     ["异常点覆盖率", t.coverage, "teal", "chart"],
   ];
   const explain = () =>
     modal(
       "评估依据",
       items(
-        kv("物理事件命中", "至少一个可评价通道在异常事件期间告警") +
-          kv("通道漏报", "该通道在异常事件内有有效评分，但无告警") +
-          kv("覆盖不足", "只覆盖该通道异常事件的部分有效采样点") +
-          kv("独立误报", "已确认正常区间内连续误报警段，排除稀有事件和通信中断") +
+        kv("通道事件命中", "同一通道事件与告警共享有效采样点") +
+          kv("通道漏报", "该通道在异常事件内有有效判定，但无告警") +
+          kv("正确告警", "一段告警只要匹配异常就计一次正确告警") +
+          kv("独立误报", "未匹配异常且包含已知正常判定点的告警") +
+          ["precision", "recall", "f1"]
+            .map((key) =>
+              kv(
+                key.toUpperCase(),
+                review.metrics[key] == null ? "—" : (review.metrics[key] * 100).toFixed(1) + "%",
+              ),
+            )
+            .join("") +
           kv("异常点覆盖率", num(t.covered) + " / " + num(t.valid) + " 个可评价异常采样点"),
-      ) + note("仅统计本轮实际评分范围。未检测、无有效评分和无法判定的区间均不计为漏报。"),
+      ) + note("仅统计本轮有效判定范围。未检测、无有效判定和无法判定的区间均不计为漏报。"),
       cancel("关闭"),
     );
   return box(
@@ -98,7 +106,7 @@ function summaryBox(run, review, round, locate) {
           span(runRange(run)) +
           " UTC</small>",
       ),
-      row(link("评估依据", explain, "settings") + locate),
+      row(link("标准评估 · v1", explain, "settings") + locate),
       "an-summary",
     ) +
       '<div class="an-stats">' +
@@ -109,6 +117,7 @@ function summaryBox(run, review, round, locate) {
         )
         .join("") +
       "</div>" +
+      (review.labels_complete == null ? note("缺少标注，保留原始告警，无法评价。", "orange") : "") +
       (truncated
         ? note("部分通道的区间明细已达上限，总览和清单仅展示已返回的区间。整轮指标使用完整统计。", "orange")
         : ""),
@@ -149,7 +158,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
     page: 0,
     scores: true,
     correct: true,
-    columns: ["数据类型", "采样频率", "异常事件", "检测状态", "漏报", "误报", "覆盖不足", "覆盖率"],
+    columns: ["数据类型", "采样频率", "异常事件", "检测状态", "漏报", "误报", "正确告警", "覆盖率"],
   });
   if (v.current !== run?.id) {
     v.filters = [];
@@ -160,7 +169,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
     v.zoom = null;
     v.related = null;
   }
-  const bandCount = run ? 6 : 3;
+  const bandCount = run ? 5 : 3;
   if (v.event) {
     const selected = m.records.find((e) => e.id === v.event.id && e.k === v.event.k);
     v.event = selected || null;
@@ -410,7 +419,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
     redraw();
   }
   function eventStatus(e, n) {
-    if (e.k === 4) return tag(4);
+    if (e.k === 4 || e.k === 6) return tag(e.k);
     const r = channelRange(run, n);
     if (!r || !e.parts.some((s) => s.n === n && intersects(s.r, r))) return badge("未检测");
     if (e.k !== 0) return badge("不计评价");
@@ -495,7 +504,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
           () => selectEvent(e),
           [
             span(e.range),
-            e.k === 4 ? badge("正常区间") : tag(e.k),
+            e.k === 4 ? badge("正常区间") : e.k === 6 ? badge("不计评价") : tag(e.k),
             esc(titleOf(e)),
             e.names.length + " 个",
             ...(run
@@ -549,7 +558,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
     "异常事件",
     "稀有事件",
     "通信中断",
-    ...(run ? ["检测状态", "漏报", "误报", "覆盖不足", "覆盖率"] : []),
+    ...(run ? ["检测状态", "漏报", "误报", "正确告警", "覆盖率"] : []),
   ];
   function configure() {
     const next = v.columns.slice();
@@ -595,9 +604,9 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
             ? "不可用"
             : busy
               ? "统计中"
-              : ch?.scored
-                ? "已评分"
-                : "无有效评分"
+              : ch?.valid_count
+                ? "已判定"
+                : "无有效判定"
           : "未检测";
         const values = {
           数据类型: esc(c.data_type),
@@ -606,10 +615,10 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
             : c.sampling_type === "irregular"
               ? "不规则"
               : "—",
-          检测状态: badge(result, ch?.scored ? "green" : "sub"),
+          检测状态: badge(result, ch?.valid_count ? "green" : "sub"),
           漏报: t?.valid ? badge(t.miss, "purple") : "—",
           误报: t?.normal ? badge(t.fp, "blue") : "—",
-          覆盖不足: t?.valid ? badge(t.partial, "teal") : "—",
+          正确告警: t?.normal || t?.valid ? badge(t.correct, "green") : "—",
           覆盖率: t?.coverage || "—",
         };
         for (let k = 0; k < 3; k++) values[type[k]] = list.filter((e) => e.k === k).length;
@@ -673,7 +682,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
           modal(
             "筛选清单",
             note("同组多选匹配任一类型，跨组需同时匹配。") +
-              [[0, 1, 2], ...(run ? [[3, 4, 5, 6]] : [])]
+              [[0, 1, 2], ...(run ? [[3, 4, 5]] : [])]
                 .map((group) =>
                   row(
                     group
@@ -789,13 +798,16 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
     );
     if (v.fold.wave || !all.length)
       return box(
-        head + (v.fold.wave ? "" : '<div class="desk-empty">展开一条事件或勾选通道，即可查看对应波形。</div>'),
+        head +
+          (v.fold.wave ? "" : '<div class="desk-empty">展开一条事件或勾选通道，即可查看对应波形。</div>'),
       );
     const other = all.filter((n) => !pinned.includes(n));
     const pageSize = Math.max(1, v.sizes - pinned.length);
     const pages = Math.max(1, Math.ceil(other.length / pageSize));
     v.wavePage = cap(v.wavePage || 0, 0, pages - 1);
-    shown = v.solo ? [v.solo] : [...pinned, ...other.slice(v.wavePage * pageSize, (v.wavePage + 1) * pageSize)];
+    shown = v.solo
+      ? [v.solo]
+      : [...pinned, ...other.slice(v.wavePage * pageSize, (v.wavePage + 1) * pageSize)];
     if (!v.zoom || (v.follow !== false && !v.event)) v.zoom = v.range;
     const zoom = (r) => {
       v.zoom = r;
@@ -812,7 +824,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
           (v.zoom[0] < v.range[0] || v.zoom[1] > v.range[1] ? badge("超出总览范围", "orange") : "") +
           (run
             ? check("显示评分", v.scores, toggleOption("scores")) +
-              (v.scores ? check("正确告警区间", v.correct, toggleOption("correct")) : "")
+              check("正确告警区间", v.correct, toggleOption("correct"))
             : ""),
       ),
       row(
@@ -910,7 +922,7 @@ export function workbench({ top, p, data, run, review, round, alive, memory }) {
       while (queue.length && !signal.aborted && alive()) {
         const e = queue.shift(),
           n = e.n;
-        const scored = v.scores && run?.channels.includes(n);
+        const scored = run?.channels.includes(n);
         const url = p
           ? offline(p) + "/wave" + (scored ? "?run_id=" + run.id : "")
           : "/api/datasets/" + data.dataset.id + "/wave";
