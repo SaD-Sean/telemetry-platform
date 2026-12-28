@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.core import STATIC
-from backend.offline.review import review
+from backend.offline.official import assess, compute
 from backend.offline.runner import Window, series
 
 
@@ -76,12 +76,11 @@ def register(app, catalog):
             run = next((r for r in library.history(pid) if r["id"] == rid), None)
             if not run or run["state"] != "completed":
                 raise HTTPException(404, "找不到已完成轮次")
-            selected = [n for n in window.channels if n in run["channels"]]
             folder = catalog.store_path(pid) / "offline" / run["id"]
             try:
+                full = await assess(library,pid,folder,run,index,info.get("labels_complete"))
                 return await asyncio.to_thread(
-                    review, folder, dict(run, channels=selected), index,
-                    bool(info.get("labels_complete")), window=window,
+                    compute,folder,run,index,info.get("labels_complete"),window=window,saved=full,
                 )
             except OSError as exc:
                 raise HTTPException(409, "无法读取该轮评分") from exc

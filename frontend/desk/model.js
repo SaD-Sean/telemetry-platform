@@ -37,10 +37,7 @@ export function model(data, run, review) {
       if (k == null) continue;
       for (const [a, z] of result.spans) {
         const r = [BigInt(a), BigInt(z) + 1n];
-        for (const [kind, key] of [
-          [6, "hit"],
-          [k === 3 ? 3 : 5, "uncovered"],
-        ]) {
+        for (const [kind, key] of [[k, k === 3 ? "uncovered" : "hit"]]) {
           const arr = c.intervals[key];
           let lo = 0,
             hi = arr.length;
@@ -57,6 +54,11 @@ export function model(data, run, review) {
         }
       }
     }
+    (c.intervals.unverified || []).forEach(([a, z], i) => {
+      const e = { id: n + " · A-" + (i + 1), k: 6, title: "未评价告警", parts: [], results: new Map() };
+      add(6, n, [BigInt(a), BigInt(z) + 1n], e);
+      records.push(e);
+    });
     c.intervals.false.forEach(([a, z], i) => {
       const e = { id: n + " · FP-" + (i + 1), k: 4, title: "独立误报", parts: [], results: new Map() };
       add(4, n, [BigInt(a), BigInt(z) + 1n], e);

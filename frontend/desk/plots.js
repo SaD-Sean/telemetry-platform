@@ -8,7 +8,7 @@ function markOutside(c, w, r, bounds, y, h) {
   c.fillRect(0, y, a, h);
   c.fillRect(z, y, w - z, h);
 }
-const colors = ["#e64354", "#efa909", "#8798b2", "#844acf", "#2474e3", "#04a8b6", "#15936e"];
+const colors = ["#e64354", "#efa909", "#8798b2", "#844acf", "#2474e3", "#15936e", "#52698b"];
 const widthOf = ([a, z]) => Number(z - a);
 function position(t, r, w) {
   return (Number(t - r[0]) / widthOf(r)) * w;
@@ -274,7 +274,7 @@ export function waves(entries, m, v, commit) {
         time(t) +
           " · 遥测 " +
           display(nearest(e.points, t)) +
-          (e.scores && v.scores
+          (e.scores?.some((pt) => pt[1] != null) && v.scores
             ? "　评分 " + display(nearest(e.scores, t)) + "　阈值 " + display(e.cut ?? "—")
             : ""),
       );
@@ -283,7 +283,7 @@ export function waves(entries, m, v, commit) {
   for (const e of entries) {
     const { el, n } = e;
     const parts = m.byChannel.get(n);
-    const scored = !!channelRange(m.run, n) && v.scores;
+    const scored = !!channelRange(m.run, n);
     e.draw = surface(el, scored ? 190 : 112, (c, r, w, h) => {
       axis(c, r, w, h);
       const ht = scored ? h / 2 : h;
@@ -294,7 +294,7 @@ export function waves(entries, m, v, commit) {
       }
       const last = [-1, -1];
       for (const s of parts) {
-        if (!intersects(s.r, r) || (s.k >= 3 && (!scored || (s.k === 6 && !v.correct)))) continue;
+        if (!intersects(s.r, r) || (s.k >= 3 && (!scored || (s.k === 5 && !v.correct)))) continue;
         const a = Math.max(0, position(s.r[0], r, w)),
           z = Math.min(w, position(s.r[1], r, w));
         const i = +(s.k >= 3),
@@ -365,7 +365,14 @@ export function waves(entries, m, v, commit) {
       }
       if (e.points) {
         line(e.points, 0, "#1558ee", "遥测值");
-        if (scored) line(e.scores || [], ht, "#006c66", "异常评分", e.cut);
+        if (scored) {
+          if (v.scores && e.scores?.some((pt) => pt[1] != null))
+            line(e.scores, ht, "#006c66", "异常评分", e.cut);
+          else {
+            c.fillStyle = "#52677e";
+            c.fillText("告警区间", 6, ht + 34);
+          }
+        }
       } else {
         c.fillStyle = "#596d87";
         c.fillText(e.error || "正在读取波形…", 20, ht / 2);

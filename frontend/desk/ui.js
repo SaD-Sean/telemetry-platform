@@ -136,9 +136,9 @@ const tabs = (list, k, f, cl = "tabs") =>
     `<div class="ol-navi ol-${cl}">${list.map(([v, s, i]) => b(s, () => f(v), k === v ? "current" : "", i)).join("")}</div>`,
   seg = (list, k, f) =>
     `<div class="ol-seg">${list.map(([v, s]) => b(s, () => f(v), k === v ? "on" : "")).join("")}</div>`;
-const type = ["异常事件", "稀有事件", "通信中断", "漏报", "误报", "覆盖不足", "正确告警"],
-  co = ["red", "orange", "mut", "purple", "blue", "teal", "green"],
-  sign = ["wave", "flag", "cut", "alert", "bell", "pie", "check"],
+const type = ["异常事件", "稀有事件", "通信中断", "漏报", "误报", "正确告警", "未评价告警"],
+  co = ["red", "orange", "mut", "purple", "blue", "green", "mut"],
+  sign = ["wave", "flag", "cut", "alert", "bell", "check", "bell"],
   tag = (k) => badge(type[k], co[k], sign[k]);
 const ts = Date.now,
   nav = document.getElementById("tn-fold");
@@ -239,12 +239,10 @@ const sections = [
     ["sets", "数据集管理"],
     ["devices", "检测管理"],
     ["api", "接口中心"],
-    ["", "智能体管理"],
-    ["", "评估管理"],
   ],
   [
     ["analysis", "实验分析"],
-    ["", "智能优化"],
+    ["optimize", "智能优化"],
     ["versions", "配置管理"],
     ["records", "实验记录"],
   ],

@@ -11,21 +11,23 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import Field
 
+from backend.api import offline_versions, offline_feedback
 from backend.configs.versions import Archive, ConfigVersions
 from backend.core import STATIC
 from backend.detectors.websocket import StreamTarget
-from backend.offline import dataset
+from backend.offline import dataset, official
 from backend.offline.protocol import document, offline_url
 from backend.offline.remote import RemoteJob, ranges
-from backend.offline.review import review
 from backend.offline.runner import Window, estimate, series
 
 
 class RunWindow(Window):
+    system_id: str | None = Field(default=None,pattern=r"^(local|[a-f0-9]{32})$")
+    source_run: str | None = None
     config_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
     def window(self):
-        return Window(**self.model_dump(exclude={"config_id"}))
+        return Window(**self.model_dump(exclude={"config_id","system_id","source_run"}))
 
 
 class Calibration(Window):
@@ -128,6 +130,9 @@ def register(app, catalog):
                 raise HTTPException(422, str(exc)) from exc
         return info, folder, index
 
+    offline_versions.register(app,catalog,load)
+    offline_feedback.register(app,catalog,load)
+
     @app.get(prefix)
     async def details(pid: str):
         info, _, index = await load(pid)
@@ -145,13 +150,17 @@ def register(app, catalog):
         return endpoint, system
 
     def selected(pid, request):
-        key = request.config_id or catalog.detector(pid).config_id
+        key = request.config_id or (None if request.system_id else catalog.detector(pid).config_id)
         if not key:
-            raise HTTPException(409, "请先自动初始化或导入配置")
-        row = versions.detail(pid, key)
-        cfg = {k: row[k] for k in ("version", "format", "content", "sha256")}
+            raise HTTPException(409, "请先获取默认配置或选择历史版本")
+        row = offline_versions.detail(catalog.db,pid,key)
+        if row["system_id"] != (request.system_id or catalog.detector(pid).system_id):
+            raise HTTPException(409,"配置不属于本轮设备和算法")
+        cfg = {k:row[k] for k in ("id","version","format","content","sha256")}
+        cfg["legacy"] = row["source"]=="initial" and row["parameters"]==[]
         try:
-            limits = ranges(request.window(), document(cfg))
+            doc=document(cfg)
+            limits = ranges(request.window(),doc if cfg["legacy"] else {})
         except (KeyError, ValueError, TypeError, AttributeError) as exc:
             raise HTTPException(422, "请检查所选配置及时间范围 · " + str(exc)) from exc
         return key, cfg, limits
@@ -222,7 +231,7 @@ def register(app, catalog):
                 raise HTTPException(404, "本轮没有该通道的结果")
             path = catalog.store_path(pid) / "offline" / run_id / (name + ".parquet")
             out["scores"] = await asyncio.to_thread(series, path, window)
-            out["threshold"] = run["thresholds"][name]["threshold"]
+            out["threshold"] = run.get("thresholds",{}).get(name,{}).get("threshold")
         return out
 
     @app.get(prefix + "/runs")
@@ -234,33 +243,52 @@ def register(app, catalog):
 
     review_slots = asyncio.Semaphore(2)
 
-    @app.get(prefix + "/runs/{rid}/review")
-    async def diagnostics(pid: str, rid: str):
+    async def analyze(pid: str, rid: str, retry=False):
         async with review_slots:
             info, _, index = await load(pid)
             run = next((r for r in lib.history(pid) if r["id"] == rid), None)
             if not run or run["state"] != "completed":
                 raise HTTPException(404, "本实验没有该已完成轮次")
             folder = catalog.store_path(pid) / "offline" / run["id"]
-            try:
-                return await asyncio.to_thread(review, folder, run, index, bool(info.get("labels_complete")))
-            except OSError as exc:
-                raise HTTPException(409, "该轮次的评分文件不可用") from exc
+            return await official.assess(lib,pid,folder,run,index,info.get("labels_complete"),retry)
+
+    @app.get(prefix + "/runs/{rid}/review")
+    async def diagnostics(pid: str, rid: str):
+        return await analyze(pid, rid)
+
+    @app.post(prefix + "/runs/{rid}/evaluate")
+    async def retry_evaluation(pid: str, rid: str):
+        return await analyze(pid,rid,retry=True)
+
+    @app.get(prefix + "/runs/{rid}/compare/{other}")
+    async def comparison(pid: str, rid: str, other: str):
+        info, _, index = await load(pid)
+        reports = [await analyze(pid,r) for r in (rid,other)]
+        lookup = {r["id"]:r for r in lib.history(pid)}
+        return await asyncio.to_thread(official.compare, catalog.store_path(pid)/"offline",
+                                       [lookup[rid],lookup[other]], reports,index,info.get("labels_complete"))
 
     @app.post(prefix + "/runs", status_code=202)
     async def start(pid: str, window: RunWindow):
         info, folder, index = await load(pid, window)
         output = catalog.store_path(pid) / "offline"
-        if catalog.detector(pid).adapter == "local":
+        if window.source_run and not any(r["id"]==window.source_run and r["state"]=="completed" for r in lib.history(pid)):
+            raise HTTPException(409,"复验基线不存在")
+        sid=window.system_id or catalog.detector(pid).system_id
+        if sid=="local" or not sid and catalog.detector(pid).adapter=="local":
             if window.config_id:
                 raise HTTPException(409, "本地检测器不接受远端配置")
-            return lib.start(pid, folder, output, window.window())
-        endpoint, system = target(pid)
+            return lib.start(pid,folder,output,window.window(),metadata=dict(detector="startup-mad/v1",
+                device="local",source_run=window.source_run))
+        endpoint, system = offline_versions.target(catalog,sid)
         key, cfg, _ = selected(pid, window)
         metadata = {
             "detector": system["algorithm"] + "/" + system["version"],
             "system_id": system["id"],
             "device": system["endpoint"],
+            "device_name": catalog.registry.device_info(system["endpoint"])["name"],
+            "algorithm_name": system["name"],
+            "source_run": window.source_run,
             "config_id": key,
             "config_version": cfg["version"],
             "config_sha256": cfg["sha256"],

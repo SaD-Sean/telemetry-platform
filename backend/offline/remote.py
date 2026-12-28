@@ -36,12 +36,35 @@ def calibration_prefix(path, window, limit):
 def ranges(window, doc):
     result = {}
     for name in window.channels:
-        check(name in doc["channels"], f"当前版本未配置 {name}，请重新初始化或切换配置")
+        # Only old auto-calibrated snapshots require a client-side cutoff.
         end = doc.get("calibration", {}).get(name, {}).get("end_ns")
         start = max(window.start_ns, int(end) + 1) if end is not None else window.start_ns
         check(start < window.end_ns, f"{name} 所选区间全部用于校准，请延后检测时间")
         result[name] = window.model_copy(update={"start_ns": start, "channels": [name]})
     return result
+
+
+def history_start(path, first, count, lower):
+    """Seek backwards by row groups, without scanning an entire long channel."""
+    if count <= 0:
+        return first
+    file = pq.ParquetFile(path)
+    start = first
+    for i in reversed(range(file.num_row_groups)):
+        stats = file.metadata.row_group(i).column(0).statistics
+        if stats and stats.has_min_max and stats.min >= first:
+            continue
+        if stats and stats.has_min_max and stats.max < lower:
+            break
+        times = file.read_row_group(i, columns=["timestamp"]).column(0).to_numpy()
+        end = int(times.searchsorted(first))
+        begin = max(int(times.searchsorted(lower)),end-count)
+        if end > begin:
+            start = int(times[begin])
+            count -= end-begin
+        if not count:
+            break
+    return start
 
 
 class RemoteJob:
@@ -75,15 +98,24 @@ class RemoteJob:
         check(type(chunk) is int and chunk > 0, "设备批次上限无效")
         self.progress["stage"] = "准备数据"
         paths = {k: folder / "channels" / (k + ".parquet") for k in window.channels}
+        self.progress["input_bytes"]=0
         bounds = {}
+        self.progress["starts"] = {}
         if init:
             check(self.limit <= cap["max_calibration"], "超出设备校准上限")
             limits = {}
             args = {"sample_limit": self.limit, "config_version": self.version}
         else:
             doc = document(self.cfg)
-            limits = ranges(window, doc)
-            args = {"configuration": self.cfg}
+            self.progress["stage"] = "校验配置"
+            description = await client.validate(self.cfg)
+            check("validate_config" in cap["operations"],"设备未声明配置校验能力")
+            self.progress["feedback_profile"] = description.get("feedback_profile")
+            inputs = description.get("inputs")
+            limits = ranges(window, doc if self.cfg.get("legacy") else {})
+            self.progress["input_starts"] = {}
+            self.progress["preheat"] = {}
+            args = {"configuration": {k:v for k,v in self.cfg.items() if k!="legacy"}}
         channels = []
         for name, path in paths.items():
             if self.stop.is_set():
@@ -91,7 +123,7 @@ class RemoteJob:
             meta = self.meta[name]
             check(
                 meta["data_type"] in cap["data_types"]
-                and meta["semantic_type"] in ("unknown", "discrete", "continuous"),
+                and meta["semantic_type"] in ("unknown", "discrete", "continuous", "boolean"),
                 f"{name} 的数据类型或语义不受当前设备支持",
             )
             if init:
@@ -100,7 +132,23 @@ class RemoteJob:
                 limits[name] = window.model_copy(update={"end_ns": end + 1})
                 bounds[name] = {"start_ns": str(first), "end_ns": str(end)}
             else:
-                n = count_rows(path, limits[name])
+                check(inputs is None or name in inputs, f"配置未包含 {name}")
+                spec = (inputs or {}).get(name,{})
+                history = spec.get("history_samples",0)
+                check(type(history) is int and 0<=history<=1000000, "前置样本数无效")
+                lower = int(spec["after_ns"])+1 if spec.get("after_ns") is not None else -(2**63)
+                first = max(lower,limits[name].start_ns)
+                check(first<window.end_ns, f"{name} 无可用检测区间")
+                limits[name] = limits[name].model_copy(update={"start_ns":first})
+                n = count_rows(path,limits[name])
+                check(n>0, f"{name} 目标区间无样本")
+                before = history_start(path, first, history, lower)
+                if before < first:
+                    limits[name] = limits[name].model_copy(update={"start_ns":before})
+                self.progress["starts"][name] = str(first)
+                total = count_rows(path,limits[name]) if before<first else n
+                self.progress["preheat"][name] = total-n
+                n = total
             check(n > 0, f"{name} 在可检测范围内没有样本")
             channels.append(
                 {
@@ -110,10 +158,7 @@ class RemoteJob:
                     "sample_count": n,
                 }
             )
-        self.progress.update(total=sum(c["sample_count"] for c in channels), starts={}, ends={})
-        if not init:
-            self.progress["stage"] = "校验配置"
-            await client.validate(self.cfg)
+        self.progress.update(total=sum(c["sample_count"] for c in channels), ends={})
         self.progress["stage"] = "自动初始化" if init else "批量检测"
         async with client:
             await client.send(op, **client.identity, channels=channels, **args)
@@ -122,7 +167,7 @@ class RemoteJob:
             if not init:
                 check(ready["config_sha256"] == self.cfg["sha256"], "执行配置与所选版本不符")
                 output.mkdir()
-                sink = ResultStore(output, doc)
+                sink = ResultStore(output, dict(config_version=self.cfg["version"], channels=inputs or {}))
             for info in channels:
                 name = info["channel_id"]
                 self.progress["channel"] = name
@@ -135,11 +180,13 @@ class RemoteJob:
                         for offset in range(0, len(block), chunk):
                             batch = block.slice(offset, chunk)
                             if seq == 0:
-                                self.progress["starts"] = {
-                                    **self.progress["starts"],
+                                field = "starts" if init else "input_starts"
+                                self.progress[field] = {
+                                    **self.progress[field],
                                     name: str(batch.column(0)[0].as_py()),
                                 }
                             received += len(batch)
+                            self.progress["input_bytes"] += len(batch)*(9+max(1,batch.column(1).type.bit_width//8))
                             table, events = await client.block(name, seq, batch, received, init)
                             if not init:
                                 writer.write_table(table)
@@ -175,6 +222,18 @@ class RemoteJob:
             await client.validate(cfg)
             return cfg
         check(reply["config_sha256"] == self.cfg["sha256"], "最终配置摘要不符")
+        for key in ("init_ms","compute_ms"):
+            value = reply.get(key)
+            if value is not None or cap.get("timing") or "initialize" not in cap["operations"]:
+                check(type(value) in (float,int) and np.isfinite(value) and value>=0, "缺少有效的设备耗时")
+                self.progress[key] = value
+        resources = reply.get("resources")
+        if isinstance(resources, dict):
+            self.progress["resources"] = {
+                k: v for k, v in resources.items()
+                if k in ("peak_memory_bytes", "cpu_percent", "power_w")
+                and type(v) in (int, float) and 0 <= v <= 1e30
+            }
         return sink.complete(reply)
 
 
@@ -185,6 +244,7 @@ class ResultStore:
         self.output, self.doc = output, doc
         self.counts = {}
         self.active = {}
+        self.last_active = {}
         self.alerts = self.scored = 0
 
     def events(self, events, name=None):
@@ -221,13 +281,35 @@ class ResultStore:
         counts["scored"] += n
         counts["missing"] += int(table.column("missing").to_numpy().sum())
         self.scored += n
+        # Check exact alarm boundaries, including changes across batch boundaries.
+        # Skipped (not-ready) samples do not close an alarm, missing inputs do.
+        stamp=table.column("timestamp").to_numpy()
+        valid=table.column("ready").to_numpy() | table.column("missing").to_numpy()
+        active=table.column("alarm").fill_null(False).to_numpy()[valid]
+        stamp=stamp[valid]
+        if len(stamp):
+            previous=self.last_active.get(name)
+            changes=np.flatnonzero(np.diff(active,prepend=previous is not None))
+            check(len(changes)==len(events),"逐点告警与事件数量不符")
+            for at,event in zip(changes,events):
+                if active[at]:
+                    check(event["kind"]=="opened" and int(event["start_ns"])==stamp[at],"告警起点不符")
+                else:
+                    check(event["kind"]=="closed" and int(event["end_ns"])==(stamp[at-1] if at else previous),
+                          "告警结束点不符")
+            self.last_active[name]=int(stamp[-1]) if active[-1] else None
+        else:
+            check(not events,"未判定的采样点不能产生新告警")
         self.events(events, name)
 
     def complete(self, reply):
+        for event in reply["events"]:
+            check(event["kind"]=="closed" and self.last_active.get(event["channel"])==int(event["end_ns"]),
+                  "收尾告警与逐点状态不符")
         self.events(reply["events"])
         # Monitor also reports zero counters for configured but unselected channels.
         totals = dict(reply["channels"])
-        for name in self.doc["channels"].keys() - self.counts.keys():
+        for name in set(self.doc.get("channels", {})) - self.counts.keys():
             if name in totals:
                 check(
                     totals.pop(name) == {"samples": 0, "scored": 0, "missing": 0, "alarms": 0},
@@ -242,6 +324,6 @@ class ResultStore:
             "设备结果不完整，评分或告警统计不符",
         )
         return {
-            k: dict(**v, threshold=self.doc["channels"][k]["decision"]["threshold"])
+            k: dict(**v, threshold=self.doc["channels"].get(k,{}).get("threshold"))
             for k, v in self.counts.items()
         }
