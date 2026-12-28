@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette._utils import get_route_path
 
-from backend.api import configs, detectors, datasets
+from backend.api import configs, detectors, datasets, desk
 from backend.core import STATIC
 from backend.projects import ProjectEdit, Workspaces
 
@@ -45,6 +45,7 @@ def create_workspace_app(legacy, *, agent=None, **options):
     detectors.register(app, catalog.registry)
     configs.register(app, catalog)
     datasets.register(app, catalog)
+    desk.register(app, catalog)
 
     @app.get("/algorithms", include_in_schema=False)
     def algorithm_page():

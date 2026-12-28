@@ -5,6 +5,8 @@ from collections import defaultdict
 import numpy as np
 import pyarrow.parquet as pq
 
+from .runner import batches
+
 
 def _merge(spans):
     merged = []
@@ -46,7 +48,7 @@ class Segments:
         self.count += len(changes)
 
 
-def _channel(path, labels, complete, limit):
+def _channel(path, labels, complete, limit, *, window=None):
     """Count coverage on full-resolution scored samples, never on chart extrema."""
     events = {}
     regions = defaultdict(list)
@@ -61,8 +63,11 @@ def _channel(path, labels, complete, limit):
         item["spans"] = _merge(item["spans"])
     regions = {k: _merge(v) for k, v in regions.items()}
     parts = {k: Segments(limit) for k in ("hit", "false", "unknown", "uncovered")}
-    scored = 0
-    for batch in pq.ParquetFile(path).iter_batches(columns=["timestamp", "score", "alarm"], batch_size=131072):
+    scored = normal_scored = 0
+    stream = batches(path, window) if window else pq.ParquetFile(path).iter_batches(
+        columns=["timestamp", "score", "alarm"], batch_size=131072
+    )
+    for batch in stream:
         if not len(batch):
             continue
         t = batch.column(0).to_numpy()
@@ -85,6 +90,7 @@ def _channel(path, labels, complete, limit):
                 item["covered"] += int((alarm[s] & valid[s]).sum())
         parts["uncovered"].append(t, ~alarm & anomaly & valid)
         parts["hit"].append(t, alarm & anomaly & valid)
+        normal_scored += int((normal & ~anomaly & valid).sum())
         parts["false"].append(t, alarm & ~anomaly & normal)
         parts["unknown"].append(t, alarm & ~(anomaly & valid) & ~normal)
     results = []
@@ -93,6 +99,7 @@ def _channel(path, labels, complete, limit):
         results.append(dict(event_id=key, spans=segments, **item))
     return dict(
         scored=scored,
+        normal_scored=normal_scored,
         events=results,
         intervals={k: v.items for k, v in parts.items()},
         counts={k: v.count for k, v in parts.items()},
@@ -100,7 +107,7 @@ def _channel(path, labels, complete, limit):
     )
 
 
-def review(folder, run, index, complete):
+def review(folder, run, index, complete, *, window=None):
     channels = run["channels"]
     labels = defaultdict(list)
     for event in index["events"]:
@@ -108,14 +115,18 @@ def review(folder, run, index, complete):
             labels[span["channel_id"]].append((event, span))
     result = {}
     # Bound the size of detailed intervals even on noisy multi-year recordings.
-    limit = max(100, 60000 // len(channels))
+    limit = max(100, 60000 // max(1, len(channels)))
     for name in channels:
         start = int(run.get("starts", {}).get(name, run["start_ns"]))
         end = min(int(run["end_ns"]), int(run.get("ends", {}).get(name, run["end_ns"])) + 1)
+        if window:
+            start, end = max(start, window.start_ns), min(end, window.end_ns)
+            if start >= end:
+                continue
         selected = []
         for event, span in labels[name] + labels[None]:
             a, b = max(start, int(span["start_time"])), min(end - 1, int(span["end_time"]))
             if a <= b:
                 selected.append((event, dict(start_time=a, end_time=b)))
-        result[name] = _channel(folder / (name + ".parquet"), selected, complete, limit)
+        result[name] = _channel(folder / (name + ".parquet"), selected, complete, limit, window=window)
     return {"run_id": run["id"], "channels": result, "interval_limit": limit}
